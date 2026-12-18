@@ -2,6 +2,7 @@ const Card = require('../models/card');
 
 const ERROR_CODE = {
   BAD_REQUEST: 400,
+  FORBIDDEN: 403,
   NOT_FOUND: 404,
   INTERNAL_SERVER_ERROR: 500,
 };
@@ -56,10 +57,24 @@ const createCard = (req, res) => {
 };
 
 const deleteCard = (req, res) => {
-  Card.findByIdAndDelete(req.params.cardId)
+  Card.findById(req.params.cardId)
     .orFail(() => handlerError())
     .then((card) => {
-      res.send(card);
+      if (String(card.owner) !== String(req.user._id)) {
+        res
+          .status(ERROR_CODE.FORBIDDEN)
+          .send({ message: 'No tienes permiso para eliminar esta tarjeta.' });
+        return null;
+      }
+
+      return Card.findOneAndDelete({
+        _id: req.params.cardId,
+        owner: req.user._id,
+      })
+        .orFail(() => handlerError());
+    })
+    .then((card) => {
+      if (card) res.send(card);
     })
     .catch((err) => {
       if (err.name === 'ValidationError') {

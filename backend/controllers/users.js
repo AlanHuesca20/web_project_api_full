@@ -1,8 +1,12 @@
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const User = require('../models/user');
+
+const JWT_SECRET = process.env.JWT_SECRET || 'some-secret-key';
 
 const ERROR_CODE = {
   BAD_REQUEST: 400,
+  UNAUTHORIZED: 401,
   NOT_FOUND: 404,
   INTERNAL_SERVER_ERROR: 500,
 };
@@ -19,6 +23,22 @@ const getUsers = (req, res) => {
     .catch(() => res
       .status(ERROR_CODE.INTERNAL_SERVER_ERROR)
       .send({ message: 'Error interno del servidor' }));
+};
+
+const getCurrentUser = (req, res) => {
+  User.findById(req.user._id)
+    .select('-password')
+    .orFail(() => handlerError())
+    .then((user) => res.send(user))
+    .catch((err) => {
+      if (err.name === 'NotFoundError') {
+        res.status(ERROR_CODE.NOT_FOUND).send({ message: err.message });
+      } else {
+        res
+          .status(ERROR_CODE.INTERNAL_SERVER_ERROR)
+          .send({ message: 'Error interno del servidor' });
+      }
+    });
 };
 
 const getUser = (req, res) => {
@@ -63,7 +83,11 @@ const createUser = (req, res) => {
       email,
       password: hashedPassword,
     }))
-    .then((user) => res.send(user))
+    .then((user) => {
+      const userResponse = user.toObject();
+      delete userResponse.password;
+      return res.send(userResponse);
+    })
     .catch((err) => {
       if (err.name === 'ValidationError') {
         res.status(ERROR_CODE.BAD_REQUEST).send({ message: err.message });
@@ -73,6 +97,41 @@ const createUser = (req, res) => {
           .send({ message: 'Error interno del servidor' });
       }
     });
+};
+
+const login = (req, res) => {
+  const { email, password } = req.body || {};
+
+  if (typeof email !== 'string' || typeof password !== 'string') {
+    return res
+      .status(ERROR_CODE.UNAUTHORIZED)
+      .send({ message: 'Correo electrónico o contraseña incorrectos.' });
+  }
+
+  return User.findOne({ email })
+    .select('+password')
+    .then((user) => {
+      if (!user) return null;
+      return bcrypt.compare(password, user.password)
+        .then((isPasswordValid) => (isPasswordValid ? user : null));
+    })
+    .then((user) => {
+      if (!user) {
+        return res
+          .status(ERROR_CODE.UNAUTHORIZED)
+          .send({ message: 'Correo electrónico o contraseña incorrectos.' });
+      }
+
+      const token = jwt.sign(
+        { _id: user._id },
+        JWT_SECRET,
+        { expiresIn: '7d' },
+      );
+      return res.send({ token });
+    })
+    .catch(() => res
+      .status(ERROR_CODE.INTERNAL_SERVER_ERROR)
+      .send({ message: 'Error interno del servidor' }));
 };
 
 const updateUser = (req, res) => {
@@ -122,8 +181,10 @@ const updateAvatar = (req, res) => {
 
 module.exports = {
   getUsers,
+  getCurrentUser,
   getUser,
   createUser,
+  login,
   updateUser,
   updateAvatar,
 };
